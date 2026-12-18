@@ -2,12 +2,11 @@
 *opencode*
 *openagent*
 *tui.json
-data/generated/v1.0
-data/generated/v2.0
+data/generated/
 unsloth*
 *.zip
 models/
-outputs/train_ckpts/
+outputs/
 qwen-models/
 
 # Byte-compiled / optimized / DLL files
@@ -228,3 +227,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.aws/
+.env.*
+!.env.example
+.cache_hf_local/
+artifacts/
+checkpoints/
+wandb/
+.codegraph/

@@ -14,9 +14,7 @@ or static rendering.
 
 import json
 import re
-import sys
 from pathlib import Path
-from typing import TextIO
 
 
 def extract_cell_number(cell: dict, nb: dict) -> int:
@@ -89,9 +87,6 @@ def should_skip_cell(source: str) -> bool:
     # Skip pure pip installs
     if first.startswith("!pip install") or first.startswith("%pip install"):
         return True
-    # Skip purely empty or whitespace
-    if all(not l.strip() for l in lines):
-        return True
     # Skip git clone
     if "git clone" in first:
         return True
@@ -125,7 +120,6 @@ def format_output(output: dict) -> str | None:
     elif otype == "error":
         ename = output.get("ename", "Error")
         evalue = output.get("evalue", "")
-        trace = "".join(output.get("traceback", []))
         text = f"{ename}: {evalue}\n"
         # Clean ANSI codes
         text = re.sub(r"\x1b\[[0-9;]*m", "", text)
@@ -170,7 +164,6 @@ def convert_nb_to_md(
     stats = {"markdown": 0, "code": 0, "skipped": 0, "outputs": 0}
 
     # --- Title ---
-    nb_meta = nb.get("metadata", {})
     title = ""
     for cell in cells:
         if cell.get("cell_type") == "markdown":

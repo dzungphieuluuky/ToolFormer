@@ -13,7 +13,7 @@ Usage:
 
     # Check a specific data directory
     python scripts/verify_token_counts.py \\
-        --data-dir data/generated/v1.0_k5
+        --data-dir data/generated/v2.0
 
     # Override model or limits (e.g. if using a different base model)
     python scripts/verify_token_counts.py \\
@@ -25,8 +25,8 @@ Usage:
     python scripts/verify_token_counts.py --verbose
 
 Integrated into the data readiness pipeline:
-    python scripts/validate_dataset.py --data-dir data/generated/v1.0_k5 && \\
-    python scripts/verify_token_counts.py --data-dir data/generated/v1.0_k5 && \\
+    python scripts/validate_dataset.py --data-dir data/generated/v2.0 && \\
+    python scripts/verify_token_counts.py --data-dir data/generated/v2.0 && \\
     echo "Dataset certified training-ready"
 
 Dataset formats detected automatically:
@@ -36,13 +36,13 @@ Dataset formats detected automatically:
   - Raw (.jsonl with 'query' field):              estimated prompt ≤ max_prompt_length (informational)
 """
 
+import argparse
 import json
 import sys
-import argparse
 from pathlib import Path
-from collections import Counter
-from statistics import median
 from typing import Any
+
+from toolformer import DATA_DIR
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -253,7 +253,9 @@ def check_rctp_format(
                 continue
             role = msg.get("role", "user")
             content = msg.get("content", "")
-            safe_messages.append({"role": role, "content": str(content) if content else ""})
+            safe_messages.append(
+                {"role": role, "content": str(content) if content else ""}
+            )
 
         try:
             prompt_text = tokenizer.apply_chat_template(
@@ -379,7 +381,6 @@ def check_file(
     limit = config[limit_key]
 
     stats = checker(samples, tokenizer, limit, verbose=verbose)
-    limit_label = limit_key.replace("_", " ")
     result["stats"] = stats
     result["limit_type"] = limit_key
     result["limit_value"] = limit
@@ -417,11 +418,14 @@ def print_report(results: list[dict[str, Any]]) -> None:
             continue
 
         s = r["stats"]
-        print(f"    Tokens:   min={s['min']}, max={s['max']}, "
-              f"mean={s['mean']}, median={s['median']}")
+        print(
+            f"    Tokens:   min={s['min']}, max={s['max']}, "
+            f"mean={s['mean']}, median={s['median']}"
+        )
         print(f"    Limit:    {r['limit_value']} ({r['limit_type'].replace('_', ' ')})")
-        print(f"    Over:     {s['over_limit']} / {s['total']} "
-              f"({s['over_limit_pct']}%)")
+        print(
+            f"    Over:     {s['over_limit']} / {s['total']} ({s['over_limit_pct']}%)"
+        )
         print(f"    Status:   {r['status']}")
 
         grand_total += r["total_samples"]
@@ -434,11 +438,13 @@ def print_report(results: list[dict[str, Any]]) -> None:
     print("\n" + "=" * 72)
     print(f"  SUMMARY: {grand_total} total samples across {len(results)} files")
     if grand_over > 0:
-        print(f"  ⚠️  {grand_over} samples exceed token limits ({grand_failed} files affected)")
-        print(f"  These samples will be silently truncated during training.")
-        print(f"  Run with --verbose to see which sample indices are over limit.")
+        print(
+            f"  ⚠️  {grand_over} samples exceed token limits ({grand_failed} files affected)"
+        )
+        print("  These samples will be silently truncated during training.")
+        print("  Run with --verbose to see which sample indices are over limit.")
     else:
-        print(f"  ✅ All samples fit within token limits — dataset is training-ready")
+        print("  ✅ All samples fit within token limits — dataset is training-ready")
     print("=" * 72)
 
 
@@ -460,7 +466,9 @@ def save_evidence(results: list[dict[str, Any]], output_path: Path) -> None:
             "failed": sum(1 for r in results if r["status"] == "FAIL"),
             "skipped": sum(1 for r in results if r["status"].startswith("SKIPPED")),
             "total_samples": sum(r["total_samples"] for r in results),
-            "total_over_limit": sum(r.get("stats", {}).get("over_limit", 0) for r in results),
+            "total_over_limit": sum(
+                r.get("stats", {}).get("over_limit", 0) for r in results
+            ),
         },
         "files": [],
     }
@@ -506,8 +514,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--data-dir",
-        default="data/generated/v1.0_k5",
-        help="Directory containing dataset JSONL files (default: data/generated/v1.0_k5)",
+        default=DATA_DIR,
+        help=f"Directory containing dataset JSONL files (default: {DATA_DIR})",
     )
     parser.add_argument(
         "--model-name",
@@ -568,8 +576,10 @@ def main() -> None:
         print(f"No JSONL files found in {data_dir}", file=sys.stderr)
         sys.exit(1)
     print(f"Found {len(jsonl_files)} JSONL files in {data_dir}")
-    print(f"  Limits: max_seq_length={args.max_seq_length}, "
-          f"max_prompt_length={args.max_prompt_length}")
+    print(
+        f"  Limits: max_seq_length={args.max_seq_length}, "
+        f"max_prompt_length={args.max_prompt_length}"
+    )
     print()
 
     # Run checks
@@ -578,7 +588,13 @@ def main() -> None:
         print(f"Checking {fpath.name} ...")
         result = check_file(fpath, tokenizer, config, verbose=args.verbose)
         results.append(result)
-        status_icon = "✅" if result["status"] == "PASS" else "⚠️" if result["status"] == "FAIL" else "⏭️"
+        status_icon = (
+            "✅"
+            if result["status"] == "PASS"
+            else "⚠️"
+            if result["status"] == "FAIL"
+            else "⏭️"
+        )
         print(f"  {status_icon} {result['status']}")
         print()
 

@@ -15,7 +15,6 @@ import re
 import unicodedata
 from functools import lru_cache
 
-
 # ── Vietnamese-specific character mappings ────────────────────────────
 # unicodedata.normalize("NFKD") strips MOST diacritics, but misses đ/Đ
 # and some Vietnamese-specific composed characters.

@@ -4,8 +4,8 @@ validate_dataset.py — Schema & integrity checks for toolformer dataset JSONL f
 
 Usage:
     python validate_dataset.py \
-        --data-dir data/processed \
-        [--output data/processed/validation_report.json]
+        --data-dir data/generated/v2.0 \
+        [--output data/generated/v2.0/validation_report.json]
 
 Validates:
     - File structure (valid JSON, required fields)
@@ -21,11 +21,12 @@ Validates:
 """
 
 import json
-import os
-import sys
 import re
+import sys
 from pathlib import Path
 from typing import Any
+
+from toolformer import DATA_DIR
 
 VALID_WORKFLOWS = {"single_call", "parallel", "sequential", "abstention"}
 VALID_SPLITS = {"train", "test"}
@@ -57,13 +58,14 @@ def _load_jsonl(path: str) -> list[dict]:
     """
     samples = []
     with open(path, "r", encoding="utf-8") as f:
-        for lineno, line in enumerate(f, 1):
+        for line in f:
             line = line.strip()
             if not line:
                 continue
             try:
-                samples.append(json.loads(line))
-            except json.JSONDecodeError as e:
+                row = json.loads(line)
+                samples.append(row if isinstance(row, dict) else None)
+            except json.JSONDecodeError:
                 samples.append(None)
     return samples
 
@@ -146,7 +148,7 @@ def check_workflow_type(sample: dict) -> list[str]:
         List of error messages.
     """
     val = sample.get("workflow_type")
-    if val not in VALID_WORKFLOWS:
+    if not isinstance(val, str) or val not in VALID_WORKFLOWS:
         return [f"invalid workflow_type: {val!r} (expected one of {VALID_WORKFLOWS})"]
     return []
 
@@ -161,7 +163,7 @@ def check_split(sample: dict) -> list[str]:
         List of error messages.
     """
     val = sample.get("split")
-    if val not in VALID_SPLITS:
+    if not isinstance(val, str) or val not in VALID_SPLITS:
         return [f"invalid split: {val!r} (expected one of {VALID_SPLITS})"]
     return []
 
@@ -268,29 +270,6 @@ def check_ground_truth_calls_args(sample: dict, function_library: dict) -> list[
                     errs.append(
                         f"ground_truth.calls[{ci}].{pname}={pval!r} not in YYYY-MM-DD format"
                     )
-    return errs
-
-
-def check_function_name(sample: dict, function_library: dict) -> list[str]:
-    """Check that all called functions exist in the function library.
-
-    Args:
-        sample: Dataset sample dict.
-        function_library: Dict mapping function names to schemas.
-
-    Returns:
-        List of error messages.
-    """
-    errs = []
-    calls = sample.get("ground_truth", {}).get("calls", [])
-    for ci, call in enumerate(calls):
-        fname = call.get("function")
-        if not isinstance(fname, str) or not fname:
-            errs.append(f"ground_truth.calls[{ci}].function is missing or empty")
-        elif fname not in function_library:
-            errs.append(
-                f"ground_truth.calls[{ci}].function {fname!r} not found in function library"
-            )
     return errs
 
 
@@ -476,15 +455,14 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
         duplicate IDs, and cross-split leakage info.
     """
     data_dir = Path(data_dir)
-    processed_dir = data_dir
 
     # Load files
-    train_path = processed_dir / "train_dataset.jsonl"
-    test_path = processed_dir / "test_dataset.jsonl"
-    train_schema_path = processed_dir / "function_schema_train.json"
-    test_schema_path = processed_dir / "function_schema_test.json"
-    library_path = processed_dir / "function_library.json"
-    arg_values_path = processed_dir / "argument_values.json"
+    train_path = data_dir / "train_dataset.jsonl"
+    test_path = data_dir / "test_dataset.jsonl"
+    train_schema_path = data_dir / "function_schema_train.json"
+    test_schema_path = data_dir / "function_schema_test.json"
+    library_path = data_dir / "function_library.json"
+    arg_values_path = data_dir / "argument_values.json"
 
     for p in [
         train_path,
@@ -501,12 +479,11 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
     train_samples = _load_jsonl(str(train_path))
     test_samples = _load_jsonl(str(test_path))
     train_schemas = _load_json(str(train_schema_path))
-    test_schemas = _load_json(str(test_schema_path))
+    _load_json(str(test_schema_path))
     function_library = _load_json(str(library_path))
     argument_values = _load_json(str(arg_values_path))
 
     all_train_functions = set(train_schemas.keys())
-    all_test_functions = set(test_schemas.keys())
 
     report: dict[str, Any] = {
         "files": {},
@@ -515,9 +492,9 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
         "summary": {"total": 0, "passed": 0, "failed": 0},
     }
 
-    for split_name, samples, schema_set in [
-        ("train", train_samples, all_train_functions),
-        ("test", test_samples, set(function_library.keys())),
+    for split_name, samples, path in [
+        ("train", train_samples, train_path),
+        ("test", test_samples, test_path),
     ]:
         split_report: list[dict] = []
         passed = 0
@@ -525,7 +502,7 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
         for sample in samples:
             entry: dict[str, Any] = {"errors": []}
             if sample is None:
-                entry["errors"].append("invalid JSON (parse failed)")
+                entry["errors"].append("expected a JSON object")
                 entry["status"] = "FAIL"
                 failed += 1
                 split_report.append(entry)
@@ -535,13 +512,12 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
             entry["id"] = str(sid)[:36]
 
             all_errors: list[str] = []
-            all_errors.extend(check_required_fields(sample, str(train_path)))
+            all_errors.extend(check_required_fields(sample, str(path)))
             all_errors.extend(check_id(sample))
             all_errors.extend(check_query(sample))
             all_errors.extend(check_workflow_type(sample))
             all_errors.extend(check_split(sample))
             all_errors.extend(check_ground_truth(sample))
-            all_errors.extend(check_function_name(sample, function_library))
             all_errors.extend(check_ground_truth_calls_args(sample, function_library))
             all_errors.extend(check_retrieved_functions(sample, function_library))
             all_errors.extend(check_retrieved_argument_values(sample, argument_values))
@@ -568,7 +544,9 @@ def validate_all(data_dir: str, output_path: str | None = None) -> dict:
 
         # Cross-split function leakage (only check train → test-only functions)
         if split_name == "train":
-            leaks = check_cross_split_function_leakage(samples, schema_set, split_name)
+            leaks = check_cross_split_function_leakage(
+                samples, all_train_functions, split_name
+            )
             if leaks:
                 report["cross_split_leaks"].extend(
                     {"split": split_name, "error": e} for e in leaks
@@ -625,7 +603,7 @@ def print_summary(report: dict) -> None:
         print(f"    FAILED: {info['failed']}")
         if info["failed"] > 0:
             fail_samples = [s for s in info["samples"] if s["status"] == "FAIL"]
-            print(f"\n  --- FAILURES (showing up to 5) ---")
+            print("\n  --- FAILURES (showing up to 5) ---")
             shown = 0
             for s in fail_samples:
                 if shown >= 5:
@@ -652,8 +630,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Validate toolformer dataset")
     parser.add_argument(
         "--data-dir",
-        default="data/processed",
-        help="Path to the data/processed directory",
+        default=DATA_DIR,
+        help=f"Path to the {DATA_DIR} directory",
     )
     parser.add_argument(
         "--output",
@@ -665,5 +643,9 @@ if __name__ == "__main__":
     report = validate_all(data_dir=args.data_dir, output_path=args.output)
     print_summary(report)
 
-    if report["summary"]["failed"] > 0:
+    if (
+        report["summary"]["failed"]
+        or report["duplicate_ids"]
+        or report["cross_split_leaks"]
+    ):
         sys.exit(1)

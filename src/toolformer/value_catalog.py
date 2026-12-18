@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.vietnamese_normalizer import (
-    normalize_vietnamese,
-    expand_synonyms,
-    tokenize_meaningful,
+from toolformer.vietnamese_normalizer import (
     build_ngrams,
+    expand_synonyms,
+    normalize_vietnamese,
+    tokenize_meaningful,
 )
 
 

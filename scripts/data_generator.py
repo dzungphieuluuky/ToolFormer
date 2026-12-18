@@ -42,13 +42,13 @@ import time
 import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional
 
 from tqdm.auto import tqdm
 
-from scripts.retrieval import FunctionRetriever
+from toolformer import DATA_DIR
+from toolformer.retrieval import FunctionRetriever
 
 # ── Logging setup ──────────────────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
@@ -72,6 +72,7 @@ logging.getLogger("tenacity.retry").setLevel(logging.WARNING)
 @dataclass
 class _RateState:
     """Tracks API rate limits dynamically from response headers."""
+
     rpm_remaining: int = 20
     rpm_limit: int = 20
     rpm_reset_at: float = 0.0
@@ -113,7 +114,9 @@ class _RateState:
             except (ValueError, TypeError):
                 pass
 
-    def record_429(self, retry_after: int | None = None, now: float | None = None) -> float:
+    def record_429(
+        self, retry_after: int | None = None, now: float | None = None
+    ) -> float:
         """Record a 429 and return how long to wait."""
         if now is None:
             now = time.time()
@@ -126,7 +129,8 @@ class _RateState:
             self.circuit_open_until = now + self.circuit_cooldown
             logger.warning(
                 "CIRCUIT BREAKER: %d consecutive 429s — pausing all requests for %.0fs",
-                self.consecutive_429, self.circuit_cooldown
+                self.consecutive_429,
+                self.circuit_cooldown,
             )
             self.circuit_cooldown = min(self.circuit_cooldown * 2, 480.0)
             self.consecutive_429 = 0
@@ -286,7 +290,7 @@ class _APIClient:
         max_429_attempts = 5
         max_other_attempts = 3
         base_backoff_429 = [8, 16, 30, 60, 120]  # seconds per attempt for 429
-        base_backoff_other = [2, 4, 8]            # seconds per attempt for other errors
+        base_backoff_other = [2, 4, 8]  # seconds per attempt for other errors
 
         for attempt in range(1, max(max_429_attempts, max_other_attempts) + 1):
             try:
@@ -311,9 +315,13 @@ class _APIClient:
                     if self._rate_state is not None:
                         headers: dict[str, str] = {}
                         try:
-                            if hasattr(resp, 'raw_response') and hasattr(resp.raw_response, 'headers'):
+                            if hasattr(resp, "raw_response") and hasattr(
+                                resp.raw_response, "headers"
+                            ):
                                 headers = dict(resp.raw_response.headers)
-                            elif hasattr(resp, '_response') and hasattr(resp._response, 'headers'):
+                            elif hasattr(resp, "_response") and hasattr(
+                                resp._response, "headers"
+                            ):
                                 headers = dict(resp._response.headers)
                         except Exception:
                             pass
@@ -350,7 +358,11 @@ class _APIClient:
 
             except Exception as exc:
                 is_429 = self._is_rate_limit(exc)
-                status = getattr(exc, "status_code", "?") if hasattr(exc, "status_code") else "?"
+                status = (
+                    getattr(exc, "status_code", "?")
+                    if hasattr(exc, "status_code")
+                    else "?"
+                )
                 err_name = type(exc).__name__
 
                 # ── Track 429 in rate state (circuit breaker) ──────────────
@@ -631,12 +643,12 @@ class TelcoDatasetGenerator:
     Usage
     ─────
     gen = TelcoDatasetGenerator.from_schemas(
-        train_schema_path="data/generated/v1.0/function_schema_train.json",
-        test_schema_path="data/generated/v1.0/function_schema_test.json",
+        train_schema_path="data/generated/v2.0/function_schema_train.json",
+        test_schema_path="data/generated/v2.0/function_schema_test.json",
         provider="openai",
         model="gpt-4o-mini",
     )
-    train, test = gen.generate(total=2400, output_dir="data/processed")
+    train, test = gen.generate(total=2400, output_dir="data/generated/v2.0")
     """
 
     def __init__(
@@ -708,7 +720,9 @@ class TelcoDatasetGenerator:
             )
         self.checkpoint_dir = checkpoint_dir
         self._rate_state = _RateState()
-        self.client = _APIClient(provider, model, _key, base_url, rate_state=self._rate_state)
+        self.client = _APIClient(
+            provider, model, _key, base_url, rate_state=self._rate_state
+        )
         logger.info(
             f"Generator: {model} ({provider}) | "
             f"{len(self.train_func_names)} train + {len(self.test_func_names)} test funcs | "
@@ -722,7 +736,7 @@ class TelcoDatasetGenerator:
         cls,
         train_schema_path: str,
         test_schema_path: str,
-        argument_values_path: str | None = "data/generated/v1.0/argument_values.json",
+        argument_values_path: str | None = f"{DATA_DIR}/argument_values.json",
         **kwargs,
     ) -> "TelcoDatasetGenerator":
         """Build generator from two separate schema JSON files."""
@@ -742,13 +756,13 @@ class TelcoDatasetGenerator:
         """Build from a loaded YAML config dict (dataset_generation section)."""
         dg = config.get("dataset_generation", config)
         train_schema = config.get("data", {}).get(
-            "train_schema_path", "data/generated/v1.0/function_schema_train.json"
+            "train_schema_path", f"{DATA_DIR}/function_schema_train.json"
         )
         test_schema = config.get("data", {}).get(
-            "test_schema_path", "data/generated/v1.0/function_schema_test.json"
+            "test_schema_path", f"{DATA_DIR}/function_schema_test.json"
         )
         arg_values = config.get("data", {}).get(
-            "argument_values_path", "data/generated/v1.0/argument_values.json"
+            "argument_values_path", f"{DATA_DIR}/argument_values.json"
         )
         return cls.from_schemas(
             train_schema_path=train_schema,
@@ -770,7 +784,7 @@ class TelcoDatasetGenerator:
     def generate(
         self,
         total: int = 2400,
-        output_dir: str = "data/generated/v1.0",
+        output_dir: str = DATA_DIR,
         workflow_distribution: dict | None = None,
         train_split: float = 0.89,
         checkpoint_dir: str | None = None,
@@ -872,10 +886,18 @@ class TelcoDatasetGenerator:
         ]
 
         try:
-            with tqdm(total=total, desc="Generating", unit="sample", leave=True) as pbar:
+            with tqdm(
+                total=total, desc="Generating", unit="sample", leave=True
+            ) as pbar:
                 for label, funcs, n, split, gen_fn, workflow_type in stages:
-                    samples = gen_fn(n, funcs, split=split, pbar=pbar,
-                                     checkpoint_dir=checkpoint_dir, workflow_type=workflow_type)
+                    samples = gen_fn(
+                        n,
+                        funcs,
+                        split=split,
+                        pbar=pbar,
+                        checkpoint_dir=checkpoint_dir,
+                        workflow_type=workflow_type,
+                    )
                     if split == "train":
                         train_samples.extend(samples)
                     else:
@@ -937,8 +959,9 @@ class TelcoDatasetGenerator:
         completed_keys = self._load_checkpoint(checkpoint_dir, workflow_type)
         if completed_keys:
             before = len(tasks)
-            tasks = [(fn, n) for (fn, n) in tasks
-                     if f"single_{fn}_{n}" not in completed_keys]
+            tasks = [
+                (fn, n) for (fn, n) in tasks if f"single_{fn}_{n}" not in completed_keys
+            ]
             skipped = before - len(tasks)
             if skipped:
                 logger.info(
@@ -967,7 +990,10 @@ class TelcoDatasetGenerator:
                     # Periodic checkpoint every 50 new samples
                     if checkpoint_dir and new_since_checkpoint >= 50:
                         self._save_checkpoint(
-                            checkpoint_dir, workflow_type, f"single_{fn}_{n_task}", len(samples)
+                            checkpoint_dir,
+                            workflow_type,
+                            f"single_{fn}_{n_task}",
+                            len(samples),
                         )
                         new_since_checkpoint = 0
                 except Exception as exc:
@@ -1009,8 +1035,11 @@ class TelcoDatasetGenerator:
         completed_keys = self._load_checkpoint(checkpoint_dir, workflow_type)
         if completed_keys:
             before = len(tasks)
-            tasks = [(fns, n) for (fns, n) in tasks
-                     if f"parallel_{'_'.join(sorted(fns))}_{n}" not in completed_keys]
+            tasks = [
+                (fns, n)
+                for (fns, n) in tasks
+                if f"parallel_{'_'.join(sorted(fns))}_{n}" not in completed_keys
+            ]
             skipped = before - len(tasks)
             if skipped:
                 logger.info(
@@ -1037,8 +1066,10 @@ class TelcoDatasetGenerator:
                                 pbar.update(1)
                     if checkpoint_dir and new_since_checkpoint >= 50:
                         self._save_checkpoint(
-                            checkpoint_dir, workflow_type,
-                            f"parallel_{'_'.join(sorted(fns))}_{n_task}", len(samples)
+                            checkpoint_dir,
+                            workflow_type,
+                            f"parallel_{'_'.join(sorted(fns))}_{n_task}",
+                            len(samples),
                         )
                         new_since_checkpoint = 0
                 except Exception as exc:
@@ -1080,8 +1111,11 @@ class TelcoDatasetGenerator:
         completed_keys = self._load_checkpoint(checkpoint_dir, workflow_type)
         if completed_keys:
             before = len(tasks)
-            tasks = [(fns, n) for (fns, n) in tasks
-                     if f"abstention_{'_'.join(sorted(fns))}_{n}" not in completed_keys]
+            tasks = [
+                (fns, n)
+                for (fns, n) in tasks
+                if f"abstention_{'_'.join(sorted(fns))}_{n}" not in completed_keys
+            ]
             skipped = before - len(tasks)
             if skipped:
                 logger.info(
@@ -1108,8 +1142,10 @@ class TelcoDatasetGenerator:
                                 pbar.update(1)
                     if checkpoint_dir and new_since_checkpoint >= 50:
                         self._save_checkpoint(
-                            checkpoint_dir, workflow_type,
-                            f"abstention_{'_'.join(sorted(fns))}_{n_task}", len(samples)
+                            checkpoint_dir,
+                            workflow_type,
+                            f"abstention_{'_'.join(sorted(fns))}_{n_task}",
+                            len(samples),
                         )
                         new_since_checkpoint = 0
                 except Exception as exc:
@@ -1285,7 +1321,8 @@ class TelcoDatasetGenerator:
         if self._retriever is None:
             merged = {**self.train_library, **self.test_library}
             self._retriever = FunctionRetriever(
-                merged, method="hybrid",
+                merged,
+                method="hybrid",
                 encoder_model="AITeamVN/Vietnamese_Embedding_v2",
             )
         for s in samples:
@@ -1406,13 +1443,17 @@ class TelcoDatasetGenerator:
                     if line:
                         data = json.loads(line)
                         completed.add(data["task_key"])
-            logger.info(f"Loaded checkpoint: {len(completed)} completed tasks from {ckpt_path}")
+            logger.info(
+                f"Loaded checkpoint: {len(completed)} completed tasks from {ckpt_path}"
+            )
         except Exception as exc:
             logger.warning(f"Error loading checkpoint {ckpt_path}: {exc}")
         return completed
 
     @staticmethod
-    def _save_checkpoint(checkpoint_dir: str | None, workflow_type: str, task_key: str, sample_count: int) -> None:
+    def _save_checkpoint(
+        checkpoint_dir: str | None, workflow_type: str, task_key: str, sample_count: int
+    ) -> None:
         """Save a task completion to checkpoint file."""
         if not checkpoint_dir:
             return
@@ -1421,7 +1462,10 @@ class TelcoDatasetGenerator:
         ckpt_path = ckpt_dir / f"checkpoint_{workflow_type}.jsonl"
         try:
             with open(ckpt_path, "a") as f:
-                f.write(json.dumps({"task_key": task_key, "sample_count": sample_count}) + "\n")
+                f.write(
+                    json.dumps({"task_key": task_key, "sample_count": sample_count})
+                    + "\n"
+                )
         except Exception as exc:
             logger.warning(f"Error saving checkpoint {ckpt_path}: {exc}")
 
@@ -1434,10 +1478,10 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     # Example: generate dataset with default settings
     generator = TelcoDatasetGenerator.from_schemas(
-        train_schema_path="data/generated/v1.0/function_schema_train.json",
-        test_schema_path="data/generated/v1.0/function_schema_test.json",
-        argument_values_path="data/generated/v1.0/argument_values.json",
+        train_schema_path=f"{DATA_DIR}/function_schema_train.json",
+        test_schema_path=f"{DATA_DIR}/function_schema_test.json",
+        argument_values_path=f"{DATA_DIR}/argument_values.json",
         provider="openai",
         model="gpt-4o-mini",
     )
-    generator.generate(total=2400, output_dir="data/processed")
+    generator.generate(total=2400, output_dir=DATA_DIR)

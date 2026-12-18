@@ -6,22 +6,21 @@ top 5 most relevant per sample (by BM25 score against the query).
 
 Usage:
     python scripts/rerank_functions.py \\
-        --input-base data/generated/v1.0/train_dataset_cleaned.jsonl \\
-        --input-test data/generated/v1.0/test_dataset_cleaned.jsonl \\
-        --output-base data/generated/v1.0/train_dataset_cleaned_k5.jsonl \\
-        --output-test data/generated/v1.0/test_dataset_cleaned_k5.jsonl
+        --input-base data/generated/v2.0/train_dataset_cleaned.jsonl \\
+        --input-test data/generated/v2.0/test_dataset_cleaned.jsonl \\
+        --output-base data/generated/v2.0/train_dataset_cleaned_k5.jsonl \\
+        --output-test data/generated/v2.0/test_dataset_cleaned_k5.jsonl
 """
 
 import json
 import sys
 from pathlib import Path
 
-# ── Path setup ──────────────────────────────────────────────────────────
-REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+# Older pickles import scripts.retrieval from the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.retrieval import FunctionRetriever
+from toolformer import DATA_DIR
+from toolformer.retrieval import FunctionRetriever
 
 
 def pick_top5(
@@ -62,9 +61,7 @@ def pick_top5(
     scored.sort(key=lambda x: -x[1])
     top5 = [fn for fn, _ in scored[:5]]
 
-    calls = (
-        ground_truth.get("calls", []) if isinstance(ground_truth, dict) else []
-    )
+    calls = ground_truth.get("calls", []) if isinstance(ground_truth, dict) else []
     true_fn = calls[0]["function"] if calls else None
     if true_fn and true_fn in candidate_fns and true_fn not in top5:
         top5[-1] = true_fn  # slot the ground truth back in
@@ -136,7 +133,9 @@ def process_file(
     print(f"  Before dist:     {dict(sorted(before_counts.items()))}")
     print(f"  After dist:      {dict(sorted(after_counts.items()))}")
     print(f"  Unchanged (≤5):  {unchanged}")
-    print(f"  GT retained:     {gt_retained}/{gt_total}  ({gt_retained/max(gt_total,1)*100:.1f}%)")
+    print(
+        f"  GT retained:     {gt_retained}/{gt_total}  ({gt_retained / max(gt_total, 1) * 100:.1f}%)"
+    )
 
 
 def main() -> None:
@@ -148,31 +147,30 @@ def main() -> None:
     )
     parser.add_argument(
         "--input-base",
-        default="data/generated/v1.0/train_dataset_cleaned.jsonl",
+        default=f"{DATA_DIR}/train_dataset_cleaned.jsonl",
     )
     parser.add_argument(
         "--input-test",
-        default="data/generated/v1.0/test_dataset_cleaned.jsonl",
+        default=f"{DATA_DIR}/test_dataset_cleaned.jsonl",
     )
     parser.add_argument(
         "--output-base",
-        default="data/generated/v1.0/train_dataset_cleaned_k5.jsonl",
+        default=f"{DATA_DIR}/train_dataset_cleaned_k5.jsonl",
     )
     parser.add_argument(
         "--output-test",
-        default="data/generated/v1.0/test_dataset_cleaned_k5.jsonl",
+        default=f"{DATA_DIR}/test_dataset_cleaned_k5.jsonl",
     )
     parser.add_argument(
         "--retriever-index",
-        default="data/generated/v1.0/retrieval_index/retriever.pkl",
+        help="Optional trusted pickle. By default, build BM25 from the function library.",
     )
     parser.add_argument(
         "--function-library",
-        default="data/generated/v1.0/function_library.json",
+        default=f"{DATA_DIR}/function_library.json",
     )
     args = parser.parse_args()
 
-    retriever_path = Path(args.retriever_index)
     func_lib_path = Path(args.function_library)
 
     # Load function library
@@ -183,7 +181,11 @@ def main() -> None:
 
     # Load retriever
     print("Loading FunctionRetriever ...")
-    retriever = FunctionRetriever.load(str(retriever_path), func_lib)
+    retriever = (
+        FunctionRetriever.load(args.retriever_index, func_lib)
+        if args.retriever_index
+        else FunctionRetriever(func_lib)
+    )
     print("  OK")
 
     name_to_idx = {name: i for i, name in enumerate(retriever.func_names)}

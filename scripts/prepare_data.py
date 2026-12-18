@@ -14,8 +14,8 @@ Orchestrates full data preparation:
 Usage
 ─────
   python scripts/prepare_data.py [--config config/base_config.yaml] \
-                                  [--train-schema data/generated/v1.0/function_schema_train.json] \
-                                  [--test-schema  data/processed/function_schema_test.json] \
+                                  [--train-schema data/generated/v2.0/function_schema_train.json] \
+                                  [--test-schema  data/generated/v2.0/function_schema_test.json] \
                                   [--excel  data/raw/telecom_functions.xlsx] \
                                   [--skip-generation] \
                                   [--skip-enrichment]
@@ -32,14 +32,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from omegaconf import OmegaConf
 from tqdm import tqdm
-from scripts.excel_parser import parse_telecom_functions, load_function_schema
+
 from scripts.data_generator import TelcoDatasetGenerator
-from scripts.retrieval import (
-    FunctionRetriever,
+from scripts.excel_parser import load_function_schema, parse_telecom_functions
+from toolformer import DATA_DIR
+from toolformer.logging_utils import get_logger
+from toolformer.retrieval import (
     ArgumentValueRetriever,
-    TelcoRetriever,
+    FunctionRetriever,
 )
-from src.utils.logging_utils import get_logger
 
 logger = get_logger("prepare_data")
 
@@ -222,7 +223,7 @@ def main() -> None:
     single_schema_path = args.schema or data_cfg.get("function_schema_path")
     excel_path = args.excel or "data/raw/telecom_functions.xlsx"
     lib_path = data_cfg.get(
-        "function_library_path", "data/generated/v1.0/function_library.json"
+        "function_library_path", f"{DATA_DIR}/function_library.json"
     )
 
     if train_schema_path and test_schema_path:
@@ -246,9 +247,9 @@ def main() -> None:
                 "No function source found!\n"
                 "Provide one of:\n"
                 "  --train-schema and --test-schema\n"
-                "  --schema data/generated/v1.0/function_schema.json\n"
+                "  --schema data/generated/v2.0/function_schema.json\n"
                 "  --excel  data/raw/telecom_functions.xlsx\n"
-                "  OR ensure data/generated/v1.0/function_library.json exists."
+                "  OR ensure data/generated/v2.0/function_library.json exists."
             )
             sys.exit(1)
 
@@ -267,7 +268,7 @@ def main() -> None:
             reserved_test_functions=reserved_count,
         )
 
-        out_dir = Path(data_cfg.get("processed_dir", "data/generated/v1.0"))
+        out_dir = Path(data_cfg.get("processed_dir", DATA_DIR))
         out_dir.mkdir(parents=True, exist_ok=True)
         train_schema_path = out_dir / "function_schema_train.json"
         test_schema_path = out_dir / "function_schema_test.json"
@@ -302,7 +303,7 @@ def main() -> None:
 
     # ── Step 2: Build argument values catalog ─────────────────────────────────
     arg_val_path = data_cfg.get(
-        "argument_values_path", "data/generated/v1.0/argument_values.json"
+        "argument_values_path", f"{DATA_DIR}/argument_values.json"
     )
     if not Path(arg_val_path).exists():
         logger.info("Building argument values catalog...")
@@ -317,15 +318,11 @@ def main() -> None:
     logger.info(f"Argument catalog: {len(argument_values)} parameter types")
 
     # ── Step 3: Build retrieval index ─────────────────────────────────────────
-    index_dir = data_cfg.get(
-        "retrieval_index_dir", "data/generated/v1.0/retrieval_index"
-    )
+    index_dir = data_cfg.get("retrieval_index_dir", f"{DATA_DIR}/retrieval_index")
     func_retriever = FunctionRetriever(
         function_library=full_library,
         method=ret_cfg.get("method", "hybrid"),
-        encoder_model=ret_cfg.get(
-            "encoder_model", "AITeamVN/Vietnamese_Embedding_v2"
-        ),
+        encoder_model=ret_cfg.get("encoder_model", "AITeamVN/Vietnamese_Embedding_v2"),
         index_dir=index_dir,
     )
     func_retriever.save(f"{index_dir}/retriever.pkl")
@@ -334,11 +331,9 @@ def main() -> None:
     # ── Step 4: Generate synthetic dataset ────────────────────────────────────
     # Raw output paths (generator writes these)
     raw_train_path = data_cfg.get(
-        "raw_train_path", "data/generated/v1.0/raw_train_dataset.jsonl"
+        "raw_train_path", f"{DATA_DIR}/raw_train_dataset.jsonl"
     )
-    raw_test_path = data_cfg.get(
-        "raw_test_path", "data/generated/v1.0/raw_test_dataset.jsonl"
-    )
+    raw_test_path = data_cfg.get("raw_test_path", f"{DATA_DIR}/raw_test_dataset.jsonl")
 
     if not args.skip_generation:
         total = args.total or dg_cfg.get("total_samples", 2400)
@@ -363,7 +358,7 @@ def main() -> None:
 
         train_samples, test_samples = generator.generate(
             total=total,
-            output_dir=data_cfg.get("processed_dir", "data/generated/v1.0"),
+            output_dir=data_cfg.get("processed_dir", DATA_DIR),
             workflow_distribution=dg_cfg.get("workflow_distribution"),
             train_split=dg_cfg.get("train_split", 0.8),
         )
@@ -392,12 +387,8 @@ def main() -> None:
         final_train_path = str(out_dir / "train_dataset.jsonl")
         final_test_path = str(out_dir / "test_dataset.jsonl")
     else:
-        final_train_path = data_cfg.get(
-            "train_path", "data/generated/v1.0/train_dataset.jsonl"
-        )
-        final_test_path = data_cfg.get(
-            "test_path", "data/generated/v1.0/test_dataset.jsonl"
-        )
+        final_train_path = data_cfg.get("train_path", f"{DATA_DIR}/train_dataset.jsonl")
+        final_test_path = data_cfg.get("test_path", f"{DATA_DIR}/test_dataset.jsonl")
 
     if not args.skip_enrichment:
         val_retriever = ArgumentValueRetriever(

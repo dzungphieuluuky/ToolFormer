@@ -1,7 +1,20 @@
 [project]
 name = "toolformer"
 version = "0.1.0"
-description = "Fine-tuning small language model for function calling"
+description = "Vietnamese telecom function calling"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["numpy", "rank-bm25", "tqdm", "gymnasium"]
+
+[project.optional-dependencies]
+nemo = ["data-designer>=0.8.0", "pandas", "pyarrow", "openai"]
+generation = ["jsonlines", "omegaconf", "pandas", "openpyxl", "openai", "anthropic", "google-generativeai", "mistralai"]
+hybrid = ["huggingface-hub", "sentence-transformers", "transformers"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["toolformer*"]

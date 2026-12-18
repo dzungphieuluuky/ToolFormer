@@ -10,8 +10,8 @@ Three tiers (tried in order):
 Usage:
     python scripts/generate_failures.py
     python scripts/generate_failures.py \\
-        --input data/generated/v1.0/train_dataset_cleaned.jsonl \\
-        --output data/generated/v1.0/failures_dataset.jsonl \\
+        --input data/generated/v2.0/train_dataset_cleaned.jsonl \\
+        --output data/generated/v2.0/failures_dataset.jsonl \\
         --failures-per-sample 1 \\
     --provider openrouter \\
     --model openai/gpt-oss-120b:free \\
@@ -40,6 +40,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
+
+from toolformer import DATA_DIR
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -721,7 +723,7 @@ def generate_failures(
                     provider,
                     provider.upper(),
                 )
-        except Exception as exc:
+        except Exception:
             logger.warning(
                 "Tier 1 LLM init failed — falling back to Tier 2/3 heuristics only."
             )
@@ -794,7 +796,7 @@ def generate_failures(
                         progress.update(
                             len(records) if records else failures_per_sample
                         )
-                except Exception as exc:
+                except Exception:
                     logger.warning(
                         "A worker thread encountered an error — check sample data for compatibility."
                     )
@@ -821,15 +823,14 @@ def main() -> None:
         description="Generate failure samples for RCTP training (three-tier hybrid)",
     )
 
-    base = "data/generated/v1.0"
     parser.add_argument(
         "--input",
-        default=f"{base}/train_dataset_cleaned.jsonl",
+        default=f"{DATA_DIR}/train_dataset_cleaned.jsonl",
         help="Input dataset (JSONL)",
     )
     parser.add_argument(
         "--output",
-        default="data/generated/v2.0/failures_dataset.jsonl",
+        default=f"{DATA_DIR}/failures_dataset.jsonl",
         help="Output failure dataset (JSONL)",
     )
     parser.add_argument(

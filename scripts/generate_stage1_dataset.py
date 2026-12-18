@@ -3,40 +3,41 @@
 generate_stage1_dataset.py
 ──────────────────────────
 Generate SFT/RCTP stage1 samples via LLM API.
-Uses a provider fallback chain to maximise reliability and a hybrid 
+Uses a provider fallback chain to maximise reliability and a hybrid
 three-tier failure generator with rate-limiting to prevent 429s.
 
 Produces:
-  data/generated/v1.0_k5/raw_stage1.jsonl
-  data/generated/v1.0_k5/raw_stage1_cleaned.jsonl
-  data/generated/v1.0_k5/failures_stage1.jsonl
-  data/generated/v1.0_k5/sft_dataset_stage1.jsonl
-  data/generated/v1.0_k5/rctp_dataset_stage1.jsonl
-  data/generated/v1.0_k5/stage1_query_hashes.json
+  data/generated/v2.0/raw_stage1.jsonl
+  data/generated/v2.0/raw_stage1_cleaned.jsonl
+  data/generated/v2.0/failures_stage1.jsonl
+  data/generated/v2.0/sft_dataset_stage1.jsonl
+  data/generated/v2.0/rctp_dataset_stage1.jsonl
+  data/generated/v2.0/stage1_query_hashes.json
 """
 
 import hashlib
 import json
 import logging
 import os
-import sys
 import random
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from tqdm import tqdm
 
-from scripts.data_generator import TelcoDatasetGenerator
 from scripts.build_datasets import (
     build_rctp_dataset,
     build_sft_dataset,
     write_jsonl,
 )
-from scripts.retrieval import FunctionRetriever
+from scripts.data_generator import TelcoDatasetGenerator
+from toolformer import DATA_DIR
+from toolformer.retrieval import FunctionRetriever
 
 # --------------------------------------------------------------------------- #
 #  Helpers
@@ -55,26 +56,27 @@ def _generate_failures(
     catalog: dict,
     failures_per_sample: int = 1,
     max_workers: int = 8,
-    llm_ratio: float = 0.15,         # Only query LLM for 15% of samples to avoid 429s
-    requests_per_minute: int = 60,   # Soft limit for LLM pacing
+    llm_ratio: float = 0.15,  # Only query LLM for 15% of samples to avoid 429s
+    requests_per_minute: int = 60,  # Soft limit for LLM pacing
 ) -> list[dict]:
     from scripts.generate_failures import (
+        FAILURE_TYPES,
+        TokenBucket,
         _tier2_failure,
         _tier3_failure,
-        TokenBucket,
-        FAILURE_TYPES,
     )
 
     eligible = [
-        s for s in samples
-        if s.get("ground_truth", {}).get("calls", []) and s.get("id")
+        s for s in samples if s.get("ground_truth", {}).get("calls", []) and s.get("id")
     ]
     if not eligible:
         return []
 
     logger.info(
         "Generating failures for %d eligible samples (LLM Ratio: %.1f%%, workers: %d)...",
-        len(eligible), llm_ratio * 100, max_workers,
+        len(eligible),
+        llm_ratio * 100,
+        max_workers,
     )
 
     # Real-time token bucket rate-limiter for Tier 1 LLM calls
@@ -106,7 +108,10 @@ def _generate_failures(
                     for fc in failure_calls[:failures_per_sample]:
                         if isinstance(fc, dict):
                             tool_call = fc.get("tool_call") or fc
-                            reasoning = fc.get("reasoning") or "Mô hình chọn sai chức năng do nhầm lẫn ngữ cảnh câu hỏi."
+                            reasoning = (
+                                fc.get("reasoning")
+                                or "Mô hình chọn sai chức năng do nhầm lẫn ngữ cảnh câu hỏi."
+                            )
                             results.append(
                                 {
                                     "id": sample_id,
@@ -118,7 +123,9 @@ def _generate_failures(
                             )
                     tier1_success = len(results) > 0
             except Exception as e:
-                logger.debug("Tier 1 LLM generation bypassed/failed for %s: %s", sample_id, e)
+                logger.debug(
+                    "Tier 1 LLM generation bypassed/failed for %s: %s", sample_id, e
+                )
 
         # Fallback to Tier 2 (Heuristics) or Tier 3 (Legacy) if Tier 1 skipped or failed
         if not tier1_success:
@@ -130,11 +137,15 @@ def _generate_failures(
                     ft = rng.choice(FAILURE_TYPES)
 
                 # Tier 2: Catalog-aware inline heuristic (0 API cost, instantaneous)
-                failure_dict = _tier2_failure(sample, gold_call, function_library, catalog, ft)
-                
+                failure_dict = _tier2_failure(
+                    sample, gold_call, function_library, catalog, ft
+                )
+
                 # Tier 3: Legacy prefix fallback
                 if not failure_dict:
-                    failure_dict = _tier3_failure(sample, gold_call, function_library, catalog, ft)
+                    failure_dict = _tier3_failure(
+                        sample, gold_call, function_library, catalog, ft
+                    )
 
                 if failure_dict:
                     results.append(
@@ -171,7 +182,14 @@ def _generate_failures(
 # --------------------------------------------------------------------------- #
 
 # Silence noisy HTTP/API loggers
-for _lib in ("httpx", "httpcore", "openai", "urllib3", "requests", "sentence_transformers"):
+for _lib in (
+    "httpx",
+    "httpcore",
+    "openai",
+    "urllib3",
+    "requests",
+    "sentence_transformers",
+):
     logging.getLogger(_lib).setLevel(logging.WARNING)
 
 logging.basicConfig(
@@ -181,7 +199,7 @@ logging.basicConfig(
 logger = logging.getLogger("generate_stage1_dataset")
 logger.setLevel(logging.INFO)
 
-BASE_DIR = Path("data/generated/v1.0_k5")
+BASE_DIR = Path(DATA_DIR)
 
 PATHS = {
     "train_schema": BASE_DIR / "function_schema_train.json",
@@ -240,7 +258,9 @@ def main() -> None:
             logger.error("Required file not found: %s", path)
             sys.exit(1)
 
-    logger.info("Loading schemas from %s and %s", PATHS["train_schema"], PATHS["test_schema"])
+    logger.info(
+        "Loading schemas from %s and %s", PATHS["train_schema"], PATHS["test_schema"]
+    )
 
     # ── Load cleaned samples ─────────────────────────────────────────────
     cleaned_path = PATHS["raw_cleaned_output"]
@@ -270,12 +290,18 @@ def main() -> None:
     if PATHS["query_hashes"].exists():
         with open(PATHS["query_hashes"], "r", encoding="utf-8") as fh:
             query_hashes = json.load(fh)
-        logger.info("Loaded %d query hashes from %s", len(query_hashes), PATHS["query_hashes"])
+        logger.info(
+            "Loaded %d query hashes from %s", len(query_hashes), PATHS["query_hashes"]
+        )
     else:
         query_hashes = sorted({_hash_query(s["query"]) for s in cleaned_samples})
         with open(PATHS["query_hashes"], "w", encoding="utf-8") as fh:
             json.dump(query_hashes, fh)
-        logger.info("Computed and saved %d query hashes → %s", len(query_hashes), PATHS["query_hashes"])
+        logger.info(
+            "Computed and saved %d query hashes → %s",
+            len(query_hashes),
+            PATHS["query_hashes"],
+        )
 
     # ── Initialise API client for failure generation ─────────────────────
     logger.info("Initialising API client for failure generation...")
@@ -327,12 +353,16 @@ def main() -> None:
             continue
 
     if generator is None:
-        logger.error("All providers exhausted — cannot initialise API client. Aborting.")
+        logger.error(
+            "All providers exhausted — cannot initialise API client. Aborting."
+        )
         sys.exit(1)
 
     # ── 9. Generate failures using hybrid three-tier design ───────────────
     logger.info("Generating failure trajectories...")
-    rpm_limit = selected_provider.get("requests_per_minute", 60) if selected_provider else 60
+    rpm_limit = (
+        selected_provider.get("requests_per_minute", 60) if selected_provider else 60
+    )
     failures = _generate_failures(
         cleaned_samples,
         generator,
@@ -340,13 +370,15 @@ def main() -> None:
         catalog=argument_values,
         failures_per_sample=1,
         max_workers=8,
-        llm_ratio=0.15,            # Limit LLM workload to 15% to safeguard standard tier limits
+        llm_ratio=0.15,  # Limit LLM workload to 15% to safeguard standard tier limits
         requests_per_minute=rpm_limit,
     )
     with open(PATHS["failures_output"], "w", encoding="utf-8") as fh:
         for f_rec in failures:
             fh.write(json.dumps(f_rec, ensure_ascii=False) + "\n")
-    logger.info("Generated %d failure records → %s", len(failures), PATHS["failures_output"])
+    logger.info(
+        "Generated %d failure records → %s", len(failures), PATHS["failures_output"]
+    )
 
     # ── 10. Build SFT dataset ─────────────────────────────────────────────
     logger.info("Building SFT dataset...")
@@ -390,15 +422,21 @@ def main() -> None:
             n_raw = sum(1 for _ in fh)
 
     print(f"\n{'=' * 60}")
-    print(f"  Stage1 dataset generation complete!")
+    print("  Stage1 dataset generation complete!")
     print(f"  Raw enriched samples : {PATHS['raw_output']} ({n_raw} records)")
     print(
         f"  Cleaned samples      : "
         f"{PATHS['raw_cleaned_output']} ({len(cleaned_samples)} records)"
     )
-    print(f"  Query hashes         : {PATHS['query_hashes']} ({len(query_hashes)} hashes)")
-    print(f"  Failures             : {PATHS['failures_output']} ({len(failures)} records)")
-    print(f"  SFT dataset          : {PATHS['sft_output']} ({len(sft_records)} records)")
+    print(
+        f"  Query hashes         : {PATHS['query_hashes']} ({len(query_hashes)} hashes)"
+    )
+    print(
+        f"  Failures             : {PATHS['failures_output']} ({len(failures)} records)"
+    )
+    print(
+        f"  SFT dataset          : {PATHS['sft_output']} ({len(sft_records)} records)"
+    )
     print(
         f"  RCTP dataset         : "
         f"{PATHS['rctp_output']} ({len(rctp_trajectories)} records)"

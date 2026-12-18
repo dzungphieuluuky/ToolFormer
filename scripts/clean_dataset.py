@@ -4,10 +4,10 @@ clean_dataset.py — Validate, standardise, and deduplicate toolformer JSONL dat
 
 Usage:
     python scripts/clean_dataset.py \\
-        --input-train data/generated/v1.0/train_dataset_cleaned.jsonl \\
-        --input-test data/generated/v1.0/test_dataset_cleaned.jsonl \\
-        --function-library data/generated/v1.0/function_library.json \\
-        --output-dir data/processed/clean
+        --input-train data/generated/v2.0/train_dataset.jsonl \\
+        --input-test data/generated/v2.0/test_dataset.jsonl \\
+        --function-library data/generated/v2.0/function_library.json \\
+        --output-dir data/generated/v2.0/clean
 
 Validates every sample against:
   - workflow_type in {single_call, parallel, abstention}
@@ -24,14 +24,12 @@ Drops invalid samples and writes a JSON report with detailed stats.
 stdlib only — no external dependencies.
 """
 
-from email.policy import default
+import argparse
 import json
 import sys
-import argparse
-from pathlib import Path
 from collections import Counter
+from pathlib import Path
 from typing import Any
-
 
 # ── Ground truth parser ────────────────────────────────────────────────
 
@@ -338,7 +336,7 @@ def print_summary(stats: dict[str, Any]) -> None:
         print(f"    Dropped:         {dropped}")
         print(f"    Valid output:    {out_}")
         if s["dropped"]:
-            print(f"    By reason:")
+            print("    By reason:")
             for reason, count in s["dropped"].most_common():
                 print(f"      {reason}: {count}")
         print(f"    Workflow before: {dict(s['workflow_before'])}")
@@ -375,7 +373,7 @@ def main() -> None:
         "--output-dir",
         default=None,
         required=True,
-        help="Output directory for cleaned files (default: data/cleaned)",
+        help="Output directory for cleaned files",
     )
     args = parser.parse_args()
 

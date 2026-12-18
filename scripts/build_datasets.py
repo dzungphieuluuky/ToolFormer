@@ -19,12 +19,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+
+from toolformer import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -399,6 +401,7 @@ class Trajectory:
         reward: Binary reward (0 or 1).
         reward_token: Auto-computed reward token string.
     """
+
     prompt_messages: list[dict[str, str]]
     response_text: str
     reward: int
@@ -811,7 +814,9 @@ def validate_grpo(
                 try:
                     parsed = json.loads(gt)
                     calls = parsed.get("calls", [])
-                    for func in (c.get("function") for c in calls if isinstance(c, dict)):
+                    for func in (
+                        c.get("function") for c in calls if isinstance(c, dict)
+                    ):
                         if func and func not in function_library:
                             errs.append(
                                 f"grpo[{i}]: function {func!r} in ground_truth not found in function_library"
@@ -862,10 +867,11 @@ def validate_rctp(
             errs.append(f"rctp[{i}]: response_text does not start with <reasoning>")
         if "</reasoning>" not in t.response_text:
             errs.append(f"rctp[{i}]: response_text missing closing </reasoning>")
-        if "<tool_call>" not in t.response_text or "</tool_call>" not in t.response_text:
-            errs.append(
-                f"rctp[{i}]: response_text missing <tool_call> block"
-            )
+        if (
+            "<tool_call>" not in t.response_text
+            or "</tool_call>" not in t.response_text
+        ):
+            errs.append(f"rctp[{i}]: response_text missing <tool_call> block")
     if function_library:
         for i, t in enumerate(records):
             funcs = _extract_functions_from_text(t.response_text)
@@ -891,17 +897,17 @@ def main() -> None:
     )
     parser.add_argument(
         "--input-base",
-        default="data/generated/v2.0/train_dataset_cleaned.jsonl",
+        default=f"{DATA_DIR}/train_dataset_cleaned.jsonl",
         help="Path to gold training dataset (JSONL)",
     )
     parser.add_argument(
         "--input-failures",
-        default="data/generated/v2.0/failures_dataset.jsonl",
+        default=f"{DATA_DIR}/failures_dataset.jsonl",
         help="Path to failures dataset (JSONL)",
     )
     parser.add_argument(
         "--output-dir",
-        default="data/generated/v2.0",
+        default=DATA_DIR,
         help="Output directory for built dataset files",
     )
     parser.add_argument(
@@ -966,74 +972,50 @@ def main() -> None:
     if errs:
         logger.error("Found %d argument value validation errors", len(errs))
 
-    # ── 1. SFT dataset ─────────────────────────────────────────────
-    logger.info("Building SFT dataset...")
-    sft_records = build_sft_dataset(gold_samples, function_library, argument_values)
-    sft_errs = validate_sft(sft_records, len(gold_samples), function_library)
-    if sft_errs:
-        errs.extend(f"sft: {e}" for e in sft_errs)
-    else:
-        write_jsonl(str(output_dir / "sft_dataset.jsonl"), sft_records)
-        logger.info("SFT dataset: %d records", len(sft_records))
-
-    # ── 2. GRPO dataset ────────────────────────────────────────────
-    logger.info("Building GRPO dataset...")
-    grpo_records = build_grpo_dataset(gold_samples, function_library, argument_values)
-    grpo_errs = validate_grpo(grpo_records, len(gold_samples), function_library)
-    if grpo_errs:
-        errs.extend(f"grpo: {e}" for e in grpo_errs)
-    else:
-        write_jsonl(str(output_dir / "grpo_dataset.jsonl"), grpo_records)
-        logger.info("GRPO dataset: %d records", len(grpo_records))
-
-    # ── 3. RC-GRPO dataset (same format as GRPO) ───────────────────
-    logger.info("Building RC-GRPO dataset...")
-    rcgrpo_records = build_grpo_dataset(gold_samples, function_library, argument_values)
-    rcgrpo_errs = validate_grpo(rcgrpo_records, len(gold_samples), function_library)
-    if rcgrpo_errs:
-        errs.extend(f"rcgrpo: {e}" for e in rcgrpo_errs)
-    else:
-        write_jsonl(str(output_dir / "rcgrpo_dataset.jsonl"), rcgrpo_records)
-        logger.info("RC-GRPO dataset: %d records", len(rcgrpo_records))
-
-    # ── 4. RCTP dataset ───────────────────────────────────────────
-    logger.info("Building RCTP dataset...")
-    rctp_trajectories = build_rctp_dataset(
+    sft = build_sft_dataset(gold_samples, function_library, argument_values)
+    grpo = build_grpo_dataset(gold_samples, function_library, argument_values)
+    trajectories = build_rctp_dataset(
         gold_samples,
         failure_samples,
         function_library,
         argument_values,
         failures_per_expert=args.failures_per_expert,
     )
-    rctp_errs = validate_rctp(rctp_trajectories, len(gold_samples), function_library)
-    if rctp_errs:
-        errs.extend(f"rctp: {e}" for e in rctp_errs)
-    else:
-        rctp_records = [
-            {
-                "prompt_messages": t.prompt_messages,
-                "response_text": t.response_text,
-                "reward": t.reward,
-                "_source_id": t._source_id,
-            }
-            for t in rctp_trajectories
-        ]
-        write_jsonl(str(output_dir / "rctp_dataset.jsonl"), rctp_records)
-        n_success = sum(1 for t in rctp_trajectories if t.reward == 1)
-        n_failure = len(rctp_trajectories) - n_success
-        logger.info(
-            "RCTP dataset: %d records (reward=1: %d, reward=0: %d)",
-            len(rctp_trajectories),
-            n_success,
-            n_failure,
+    for name, records, validate in (
+        ("sft", sft, validate_sft),
+        ("grpo", grpo, validate_grpo),
+        ("rctp", trajectories, validate_rctp),
+    ):
+        errs.extend(
+            f"{name}: {error}"
+            for error in validate(records, len(gold_samples), function_library)
         )
-
     if errs:
-        for e in errs:
-            logger.error("VALIDATION ERROR: %s", e)
+        for error in errs:
+            logger.error("VALIDATION ERROR: %s", error)
         sys.exit(1)
-    else:
-        logger.info("All datasets built and validated successfully.")
+
+    rctp = [
+        {
+            "prompt_messages": t.prompt_messages,
+            "response_text": t.response_text,
+            "reward": t.reward,
+            "_source_id": t._source_id,
+        }
+        for t in trajectories
+    ]
+    # Stage all formats before replacing any existing dataset.
+    with TemporaryDirectory(dir=output_dir) as staging:
+        for name, rows in (
+            ("sft", sft),
+            ("grpo", grpo),
+            ("rcgrpo", grpo),
+            ("rctp", rctp),
+        ):
+            write_jsonl(str(Path(staging) / f"{name}_dataset.jsonl"), rows)
+        for path in Path(staging).iterdir():
+            path.replace(output_dir / path.name)
+    logger.info("All datasets built and validated successfully.")
 
 
 if __name__ == "__main__":

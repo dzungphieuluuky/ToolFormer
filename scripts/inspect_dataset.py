@@ -3,7 +3,7 @@
 inspect_dataset.py — Print basic statistics about the toolformer dataset.
 
 Usage:
-    python inspect_dataset.py [--data-dir data/processed]
+    python inspect_dataset.py [--data-dir data/generated/v2.0]
 
 Prints sectioned statistics to stdout. Exit 0 always (informational only).
 Exit 1 when required input files are missing.
@@ -15,6 +15,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+from toolformer import DATA_DIR
 
 
 def _parse_ground_truth(gt: Any) -> dict | None:
@@ -248,7 +250,7 @@ def inspect_all(data_dir: str) -> int:
             c = empty_by_wf.get(wf, 0)
             if c > 0:
                 print(f"      {wf:20s}: {c:5d}")
-        print(f"    Call count distribution:")
+        print("    Call count distribution:")
         for n in sorted(call_counts):
             print(f"      {n} call(s): {call_counts[n]:5d}")
 
@@ -320,8 +322,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--data-dir",
-        default="data/processed",
-        help="Path to the data/processed directory (default: data/processed)",
+        default=DATA_DIR,
+        help=f"Path to the {DATA_DIR} directory (default: {DATA_DIR})",
     )
     args = parser.parse_args()
     exit_code = inspect_all(args.data_dir)

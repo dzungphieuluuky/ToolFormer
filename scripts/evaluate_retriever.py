@@ -25,12 +25,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Ensure scripts/ is on the path for importing project modules
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-# pylint: disable=wrong-import-position
-from scripts.retrieval import FunctionRetriever
-
+from toolformer import DATA_DIR
+from toolformer.retrieval import FunctionRetriever
 
 # ── I/O helpers ───────────────────────────────────────────────────
 
@@ -85,7 +81,11 @@ def _extract_relevant(sample: dict) -> set[str]:
     calls = gt.get("calls", [])
     if not isinstance(calls, list):
         return set()
-    return {c.get("function", "") for c in calls if isinstance(c, dict) and c.get("function")}
+    return {
+        c.get("function", "")
+        for c in calls
+        if isinstance(c, dict) and c.get("function")
+    }
 
 
 # ── Metric functions ──────────────────────────────────────────────
@@ -416,12 +416,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--test",
-        default="data/generated/v1.0_k5/test_dataset_cleaned.jsonl",
+        default=f"{DATA_DIR}/test_dataset_cleaned.jsonl",
         help="Path to test dataset JSONL (default: %(default)s)",
     )
     parser.add_argument(
         "--func-lib",
-        default="data/generated/v1.0_k5/function_library.json",
+        default=f"{DATA_DIR}/function_library.json",
         help="Path to function library JSON (default: %(default)s)",
     )
     parser.add_argument(
@@ -482,7 +482,6 @@ def main() -> None:
 
     # ── Evaluate each requested method ────────────────────────────
     method_results: list[dict] = [pre_result]
-    cache_dir = Path(".cache_hf_local")
     for method in args.methods:
         label = method.upper()
         print(f"\nEvaluating {label} retriever ...")
